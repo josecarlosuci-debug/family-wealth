@@ -24,6 +24,7 @@ export default function Datos() {
         if (!confirm('Restaurar la copia sustituirá TODOS los datos actuales. ¿Continuar?')) return;
         await restoreBackup(await json.text());
         await ensureBase();
+        location.hash = '#/dashboard'; // la copia ya está cargada: se muestra el resumen
         setReports([{ file: json.name, type: 'generico', created: 0, updated: 0, duplicates: 0, skipped: 0, warnings: ['Copia de seguridad restaurada.'] }]);
       } else {
         setReports(await importFiles(await Promise.all([...files].map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })))));
@@ -73,7 +74,7 @@ export default function Datos() {
             <button className="btn-ghost" onClick={() => exportExcel('csv')}>Exportar movimientos CSV</button>
             <button className="btn-ghost" onClick={() => window.print()}>Informe PDF de la pantalla actual</button>
           </div>
-          <p className="mt-3 text-xs text-slate-500">La copia .json contiene todos los datos y el historial. Guárdala en un lugar seguro: contiene información financiera sensible. Para restaurarla, impórtala en el recuadro de la izquierda.</p>
+          <p className="mt-3 text-xs text-slate-500">La copia .json contiene todos los datos y el historial. Guárdala en un lugar seguro: contiene información financiera sensible. Para restaurarla, selecciónala en el recuadro «Importar».</p>
           <div className="mt-5 border-t border-slate-200 pt-4 dark:border-white/10">
             <p className="text-sm font-semibold text-rose-600">Eliminar todos los datos</p>
             <p className="mb-2 text-xs text-slate-500">Borra definitivamente todo lo guardado en este navegador. Escribe BORRAR para confirmar.</p>
