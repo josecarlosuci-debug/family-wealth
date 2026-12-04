@@ -5,6 +5,7 @@ import { importFiles, ensureBase, type ImportReport } from '../engine/sync';
 import { exportBackup, restoreBackup, wipeAll, download, exportExcel } from '../engine/backup';
 import { genericRows, readWorkbook, toDateISO } from '../engine/importers';
 import { db } from '../db';
+import { decryptXlsx, isEncrypted, PasswordError } from '../engine/decrypt';
 import { uid } from '../lib/id';
 import { parseAmount } from '../lib/format';
 import type { Scope, Transaction, TxKind } from '../types';
@@ -13,6 +14,8 @@ export default function Datos() {
   const [busy, setBusy] = useState(false);
   const [reports, setReports] = useState<ImportReport[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [pw, setPw] = useState(''); // solo en memoria; se borra tras importar
+  const [stage, setStage] = useState('');
   const [confirmWipe, setConfirmWipe] = useState('');
 
   const onFiles = async (files: FileList | null) => {
@@ -27,9 +30,24 @@ export default function Datos() {
         location.hash = '#/dashboard'; // la copia ya está cargada: se muestra el resumen
         setReports([{ file: json.name, type: 'generico', created: 0, updated: 0, duplicates: 0, skipped: 0, warnings: ['Copia de seguridad restaurada.'] }]);
       } else {
-        setReports(await importFiles(await Promise.all([...files].map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })))));
+        const list: { name: string; data: ArrayBuffer }[] = [];
+        for (const f of files) {
+          let data = await f.arrayBuffer();
+          if (isEncrypted(data)) {
+            if (!pw) throw new Error(`«${f.name}» está protegido con contraseña. Escríbela en el campo «Contraseña de los Excel» y vuelve a seleccionarlo.`);
+            setStage(`Descifrando «${f.name}»… (unos segundos)`);
+            try { data = await decryptXlsx(data, pw); } catch (e) {
+              if (e instanceof PasswordError) throw new Error(`Contraseña incorrecta para «${f.name}».`);
+              throw e;
+            }
+          }
+          list.push({ name: f.name, data });
+        }
+        setStage('Importando…');
+        setReports(await importFiles(list));
+        setPw('');
       }
-    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); setStage(''); }
   };
 
   const undoBatch = async (id: string, name: string) => {
@@ -50,13 +68,15 @@ export default function Datos() {
           <label className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 p-8 text-center text-sm transition hover:border-indigo-400 dark:border-white/15 ${busy ? 'opacity-50' : ''}`}>
             <span className="text-2xl">⇪</span>
             <span className="mt-2 font-medium">Selecciona uno o varios ficheros</span>
-            <span className="mt-1 text-xs text-slate-500">.xlsx (sin contraseña) · .json (copia de seguridad)</span>
+            <span className="mt-1 text-xs text-slate-500">.xlsx (con o sin contraseña) · .json (copia de seguridad)</span>
             <input type="file" multiple accept=".xlsx,.xls,.json" className="hidden" disabled={busy} onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
           </label>
+          <div className="mt-3"><Field label="Contraseña de los Excel (si la tienen)"><input className="input" type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Escríbela antes de seleccionar los ficheros" /></Field></div>
+          {stage && <p className="mt-2 text-xs text-indigo-600 dark:text-indigo-300">{stage}</p>}
           <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-500">
             <li>Al reimportar una versión nueva del Excel solo se añaden los conceptos nuevos y se actualizan los importes que hayan cambiado. Lo que hayas editado a mano en la app no se sobrescribe.</li>
             <li>Las columnas de patrimonio que son copia exacta del mismo mes del año anterior se descartan (p. ej. diciembre sin actualizar).</li>
-            <li>Si el libro tiene contraseña, guárdalo antes sin ella: el importador del navegador no puede descifrarlo.</li>
+            <li>Los libros con contraseña se descifran en este dispositivo. La contraseña no se guarda ni se envía a ningún sitio y se borra al terminar la importación.</li>
           </ul>
           {err && <div className="mt-3"><Notice tone="rose">{err}</Notice></div>}
           {reports.map((r, i) => (

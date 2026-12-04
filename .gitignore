@@ -6,3 +6,4 @@ dist
 backups/
 family-wealth-*.json
 *backup*.json
+!src/engine/__tests__/fixtures/*.xlsx

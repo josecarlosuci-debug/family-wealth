@@ -33,7 +33,7 @@ export function readWorkbook(data: ArrayBuffer): XLSX.WorkBook {
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
     if (/password|encrypt|CFB|ECMA-376/i.test(msg))
-      throw new Error('El libro está protegido con contraseña. Guárdalo sin contraseña (Archivo › Información › Proteger libro) y vuelve a importarlo.');
+      throw new Error('El libro está protegido con contraseña: escríbela en el campo «Contraseña de los Excel».');
     throw e;
   }
 }
