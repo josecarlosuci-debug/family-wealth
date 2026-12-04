@@ -1,0 +1,8 @@
+node_modules
+dist
+*.xlsx
+*.xls
+*.csv
+backups/
+family-wealth-*.json
+*backup*.json
