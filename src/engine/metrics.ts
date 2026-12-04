@@ -401,9 +401,14 @@ export function indicators(model: Model, month: YM, s?: Settings): Indicator[] {
   const w = wm ? model.wealth(wm) : null;
   const wPrev = wm ? model.wealth(ymAdd(wm, -12)) : null;
   const mortgage = model.liabilities().find((l) => l.type === 'hipoteca');
-  const mortOut = mortgage && wm ? model.liabilityAt(mortgage, wm).outstanding : null;
   const house = mortgage?.securedAssetId ? model.d.assets.find((a) => a.id === mortgage.securedAssetId) : undefined;
-  const houseVal = house && wm ? model.assetValueAt(house, wm)?.value ?? null : null;
+  // La vivienda se tasa con menos frecuencia que las inversiones: el LTV usa la última tasación hasta el mes
+  // elegido; en el mes actual o el anterior admite también una tasación posterior de hasta hoy.
+  const today = new Date().toISOString().slice(0, 10);
+  const houseVals = house ? model.d.valuations.filter((v) => v.assetId === house.id && wm != null && v.date <= (wm >= ymAdd(ym(today), -1) && today > lastDay(wm) ? today : lastDay(wm))).sort((x, y) => x.date.localeCompare(y.date)) : [];
+  const ltvMonth = houseVals.length ? (wm && ym(houseVals.at(-1)!.date) < wm ? wm : ym(houseVals.at(-1)!.date)) : null;
+  const mortOut = mortgage && ltvMonth ? model.liabilityAt(mortgage, ltvMonth).outstanding : null;
+  const houseVal = house && ltvMonth ? model.assetValueAt(house, ltvMonth)?.value ?? null : null;
   const essentialAvg = f12 ? f12.essential / n : null;
   const next12Debt = model.liabilities().reduce((acc, l) => {
     const sch = model.schedules.get(l.id);

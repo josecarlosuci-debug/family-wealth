@@ -61,6 +61,13 @@ test.skipIf(!dir)('importa los Excel reales y genera la copia inicial', async ()
     console.log('préstamo familiar: cuotas anotadas', txs.length, 'saldo', bal.toFixed(2));
   }
 
+  for (const m of extra.manualTx ?? []) {
+    const { asset, ...rest } = m;
+    const a = (await db.assets.toArray()).find((x) => x.name === asset);
+    if (!a) throw new Error(`Activo no encontrado: ${asset}`);
+    await db.transactions.put({ id: uid(), ...rest, assetId: a.id, source: 'manual' });
+  }
+
   const data = {
     transactions: await db.transactions.toArray(), categories: await db.categories.toArray(), assets: await db.assets.toArray(),
     valuations: await db.valuations.toArray(), liabilities: await db.liabilities.toArray(), liabilityBalances: await db.liabilityBalances.toArray(),
