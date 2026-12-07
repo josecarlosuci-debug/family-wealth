@@ -1,12 +1,11 @@
-import { SCOPE_LABEL } from '../types';
+import { NAMES, SCOPE_LABEL } from '../types';
 import { useMemo } from 'react';
 import { useStore } from '../store';
 import { Card, Kpi, Notice, PageHeader, Badge } from '../components/ui';
 import { Chart, COLORS, eurAxis, type EOption } from '../components/Chart';
 import { compare, sv, rate, cf, val, inc, wealthMonth, DataNotes, monthAxis } from './common';
-import { ASSET_CLASS_LABEL, savings, indicators } from '../engine/metrics';
+import { ASSET_CLASS_LABEL, DEFAULT_THRESHOLDS, Model, savings, indicators } from '../engine/metrics';
 import { fmtEUR, ymAdd, ymLabel, type YM } from '../lib/format';
-import type { Model } from '../engine/metrics';
 import type { Settings } from '../types';
 
 export default function Dashboard() {
@@ -22,6 +21,9 @@ function DashboardInner({ model, month, settings }: { model: Model; month: YM; s
   const wPm = wm ? model.wealth(ymAdd(wm, -1)) : null;
   const wPy = wm ? model.wealth(ymAdd(wm, -12)) : null;
   const ind = indicators(model, month, settings);
+  // Vista familiar completa (bienes y deudas en copropiedad al 100 %), solo en «Total»
+  const shared = model.scope === 'todo' && [...model.assets(), ...model.liabilities()].some((x) => model.share(x) < 1);
+  const full = shared && wm ? new Model({ ...model.d, settings: { ...(model.d.settings ?? { id: 'settings', theme: 'system', thresholds: DEFAULT_THRESHOLDS }), applyOwnership: false } as Settings }, 'todo').wealth(wm) : null;
   const I = (k: string) => ind.find((i) => i.key === k)?.value ?? null;
   const months = model.months.filter((m) => m <= month).slice(-24);
 
@@ -124,6 +126,14 @@ function DashboardInner({ model, month, settings }: { model: Model; month: YM; s
         <Kpi label={mortgage && model.share(mortgage) < 1 ? `Hipoteca pendiente (tu ${Math.round(model.share(mortgage) * 100)} %)` : 'Capital pendiente hipoteca'} tone="liability" value={mortgage && wm ? (() => { const o = model.liabilityAt(mortgage, wm).outstanding; return o == null ? null : o * model.share(mortgage); })() : null} invert hint={mortgage && wm ? `Préstamo completo: ${fmtEUR(model.liabilityAt(mortgage, wm).outstanding)}` : undefined} />
         <Kpi label="Endeudamiento (pasivo/activo)" format="pct" tone="liability" value={I('debtToAssets') ?? (w && w.assets ? w.liabilities / w.assets : null)} invert badge={w?.liabilitiesIncomplete.length ? <Badge tone="amber">parcial</Badge> : undefined} />
       </div>
+      {full && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <Kpi label="Deuda familiar completa" tone="liability" value={full.liabilities} invert hint={full.byLiability.map((x) => `${x.liability.name}: ${fmtEUR(x.outstanding)}`).join(' · ')} />
+          <Kpi label="Endeudamiento familiar" format="pct" tone="liability" value={full.assets ? full.liabilities / full.assets : null} invert hint="Deuda completa / activos con la vivienda al 100 %" />
+          <Kpi label="Activos familiares" tone="asset" value={full.assets} />
+          <p className="col-span-2 self-center text-xs text-slate-500 md:col-span-3">Hipoteca y préstamo familiar enteros, sobre los activos con la vivienda al 100 %. No incluye lo propio de {NAMES.pareja}. Tus cifras de arriba siguen contando tu parte.</p>
+        </div>
+      )}
       {wPy?.backfilledAssets.length ? <Notice tone="sky">Para comparar con meses anteriores, {wPy.backfilledAssets.join(', ')} se valora a su última tasación: la variación del patrimonio refleja ahorro, inversiones y amortización de deuda, no la revalorización del inmueble.</Notice> : null}
       {w?.missingRealAssets.length ? <Notice tone="sky">Patrimonio neto no disponible en {ymLabel(wm!)}: falta valoración de {w.missingRealAssets.join(', ')}.</Notice> : null}
 
