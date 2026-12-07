@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { Badge, Card, Empty, Field, Kpi, Notice, PageHeader } from '../components/ui';
 import { Chart, COLORS, eurAxis, type EOption } from '../components/Chart';
 import type { Model } from '../engine/metrics';
-import { buildSchedule, summarize, type ScheduleRow } from '../engine/loan';
+import { buildSchedule, monthsToRepay, summarize, type ScheduleRow } from '../engine/loan';
 import { fmtEUR, fmtPct, todayISO, ymAdd, ymLabel, type YM } from '../lib/format';
 import { LiabilityModal, LIAB_LABEL } from './Balance';
 import { savings } from '../engine/metrics';
@@ -95,6 +95,37 @@ function Inner({ model, month }: { model: Model; month: YM | null }) {
     };
   }, [sim]);
 
+  // Evolución conjunta de toda la deuda pagando solo las cuotas actuales (tu parte, según titularidad)
+  const all = useMemo(() => {
+    const items = liabs.flatMap((x) => {
+      const out = model.liabilityAt(x, now).outstanding;
+      if (!out || !x.monthlyPayment || x.annualRate == null) return [];
+      const sh = model.share(x);
+      const months = monthsToRepay(out, x.annualRate, x.monthlyPayment);
+      if (!Number.isFinite(months) || months <= 0) return [];
+      const rows = buildSchedule({ principal: out * sh, annualRate: x.annualRate, months, startMonth: ymAdd(now, 1), payment: x.monthlyPayment * sh });
+      return [{ l: x, out: out * sh, pay: x.monthlyPayment * sh, rows, sum: summarize(rows) }];
+    });
+    if (!items.length) return null;
+    const last = items.map((i) => i.sum.endMonth ?? now).sort().at(-1)!;
+    const years: string[] = [];
+    for (let y = Number(now.slice(0, 4)); y <= Number(last.slice(0, 4)); y++) years.push(String(y));
+    const balAt = (rows: ScheduleRow[], m: YM, start: number) => (m <= now ? start : rows.filter((r) => r.month <= m).at(-1)?.balance ?? start);
+    const at = (m: YM) => items.reduce((acc, i) => acc + balAt(i.rows, m, i.out), 0);
+    return { items, years, at, total: items.reduce((a, i) => a + i.out, 0), pay: items.reduce((a, i) => a + i.pay, 0) };
+  }, [liabs, model, now]);
+  const allChart = useMemo<EOption | null>(() => all && {
+    legend: { top: 0 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: all.years },
+    yAxis: { type: 'value', axisLabel: { formatter: eurAxis } },
+    series: all.items.map((i, k) => ({
+      name: i.l.name, type: 'line', stack: 'd', areaStyle: { opacity: 0.5 }, symbol: 'none',
+      data: all.years.map((y) => { const m = `${y}-12` as YM; return m <= now ? i.out : i.rows.filter((r) => r.month <= m).at(-1)?.balance ?? 0; }),
+      itemStyle: { color: [COLORS.liability, COLORS.expense, COLORS.muted][k % 3] },
+    })),
+  }, [all, now]);
+
   if (!liabs.length) return <Empty>No hay pasivos registrados. Añádelos en «Balance patrimonial».</Empty>;
   return (
     <div className="space-y-5">
@@ -102,6 +133,25 @@ function Inner({ model, month }: { model: Model; month: YM | null }) {
         <select className="input !w-auto" value={sel} onChange={(e) => setSel(e.target.value)}>{liabs.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         <button className="btn-ghost" onClick={() => setEdit(true)}>Editar condiciones</button>
       </PageHeader>
+      {all && allChart && (
+        <Card title="Cómo baja toda tu deuda pagando las cuotas actuales" subtitle={`Saldo a final de cada año, sin amortizaciones anticipadas · cuotas: ${fmtEUR(all.pay, true)}/mes (tu parte)`}>
+          <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Kpi label="Deuda hoy" tone="liability" value={all.total} />
+            <Kpi label="En 1 año" tone="liability" value={all.at(ymAdd(now, 12))} />
+            <Kpi label="En 5 años" tone="liability" value={all.at(ymAdd(now, 60))} />
+            <Kpi label="En 10 años" tone="liability" value={all.at(ymAdd(now, 120))} />
+          </div>
+          <Chart option={allChart} height={300} />
+          <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[560px]">
+            <thead><tr><th className="th">Deuda</th><th className="th text-right">Pendiente hoy</th><th className="th text-right">Cuota</th><th className="th text-right">Intereses que quedan</th><th className="th text-right">Termina</th></tr></thead>
+            <tbody>{all.items.map((i) => (
+              <tr key={i.l.id} className="border-t border-slate-100 dark:border-white/5">
+                <td className="td">{i.l.name}</td><td className="td num text-right">{fmtEUR(i.out)}</td><td className="td num text-right">{fmtEUR(i.pay, true)}</td>
+                <td className="td num text-right">{fmtEUR(i.sum.totalInterest)}</td><td className="td text-right">{i.sum.endMonth ? ymLabel(i.sum.endMonth, true) : "—"}</td>
+              </tr>))}</tbody>
+          </table></div>
+        </Card>
+      )}
       {l?.incomplete && <Notice><b>Supuestos:</b> {l.assumptions ?? 'faltan condiciones del préstamo.'}</Notice>}
       {!sch && l && <Notice tone="rose">Sin cuadro de amortización: faltan {[l.initialAmount == null && 'importe inicial', l.annualRate == null && 'tipo de interés', l.termMonths == null && 'plazo', !l.startDate && 'fecha de firma'].filter(Boolean).join(', ')}.</Notice>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">

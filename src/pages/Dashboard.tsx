@@ -124,6 +124,7 @@ function DashboardInner({ model, month, settings }: { model: Model; month: YM; s
         <Kpi label="Capital pendiente hipoteca" tone="liability" value={mortgage && wm ? model.liabilityAt(mortgage, wm).outstanding : null} invert />
         <Kpi label="Endeudamiento (pasivo/activo)" format="pct" tone="liability" value={I('debtToAssets') ?? (w && w.assets ? w.liabilities / w.assets : null)} invert badge={w?.liabilitiesIncomplete.length ? <Badge tone="amber">parcial</Badge> : undefined} />
       </div>
+      {wPy?.backfilledAssets.length ? <Notice tone="sky">Para comparar con meses anteriores, {wPy.backfilledAssets.join(', ')} se valora a su última tasación: la variación del patrimonio refleja ahorro, inversiones y amortización de deuda, no la revalorización del inmueble.</Notice> : null}
       {w?.missingRealAssets.length ? <Notice tone="sky">Patrimonio neto no disponible en {ymLabel(wm!)}: falta valoración de {w.missingRealAssets.join(', ')}.</Notice> : null}
 
       <div className="grid gap-5 xl:grid-cols-5">

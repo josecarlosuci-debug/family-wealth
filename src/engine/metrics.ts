@@ -93,6 +93,7 @@ export interface WealthAt {
   realEstateDebt: number;
   hasData: boolean;
   missingRealAssets: string[]; // activos no financieros sin valoración a esa fecha
+  backfilledAssets: string[];  // inmuebles valorados con una tasación posterior (estimación)
 }
 
 export class Model {
@@ -230,13 +231,18 @@ export class Model {
 
   /* ------------- Patrimonio ------------- */
 
-  assetValueAt(a: Asset, m: YM): { value: number; date: string; stale: boolean; estimate: boolean } | null {
+  assetValueAt(a: Asset, m: YM): { value: number; date: string; stale: boolean; estimate: boolean; backfilled?: boolean } | null {
     const end = lastDay(m);
     const vals = this.valsByAsset.get(a.id);
     if (!vals?.length) return null;
     let found: Valuation | null = null;
     for (const v of vals) { if (v.date <= end) found = v; else break; }
-    if (!found) return null;
+    if (!found) {
+      // Inmuebles: se tasan rara vez. Antes de la primera tasación se usa esa misma tasación (marcada como
+      // estimación), para que la evolución del patrimonio refleje ahorro y deuda, no una revalorización inventada.
+      if (ASSET_GROUP[a.assetClass] !== 'inmobiliario' || (a.acquisitionDate && a.acquisitionDate > end)) return null;
+      return { value: vals[0].value, date: vals[0].date, stale: false, estimate: true, backfilled: true };
+    }
     const staleMonths = (Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7))) - (Number(found.date.slice(0, 4)) * 12 + Number(found.date.slice(5, 7)));
     return { value: found.value, date: found.date, stale: staleMonths > 2, estimate: !!found.estimate };
   }
@@ -299,6 +305,7 @@ export class Model {
     const w: WealthAt = {
       month: m, assets, liabilities, liabilitiesIncomplete: incomplete, net: assets - liabilities, liquid, financial, realEstate,
       personalUse, byAsset, byLiability, byClass, realEstateDebt, hasData: byAsset.length > 0, missingRealAssets,
+      backfilledAssets: byAsset.filter((b) => (b as { backfilled?: boolean }).backfilled).map((b) => b.asset.name),
     };
     this.wealthCache.set(m, w);
     return w;
