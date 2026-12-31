@@ -184,7 +184,7 @@ export function assetFromKey(key: string, section: string, label: string): Omit<
   else if (s.includes('otras cuentas')) { assetClass = 'cuenta_remunerada'; liquidity = 'inmediata'; incomeGenerating = true; name += ' (cuenta)'; }
   else if (s.includes('indexados')) { assetClass = 'fondos'; liquidity = 'alta'; name += s ? ' (fondo indexado)' : ''; }
   else if (s.includes('gestion')) { assetClass = 'fondos'; liquidity = 'alta'; name += ' (fondo gestión activa)'; }
-  else if (s.includes('fondos inversion')) { assetClass = 'fondos'; liquidity = 'alta'; name = 'Fondo MyInvestor (Baelo Div. Creciente)'; incomeGenerating = true; }
+  else if (s.includes('fondos inversion')) { assetClass = 'fondos'; liquidity = 'alta'; name = 'Fondo de inversión'; incomeGenerating = true; }
   else if (s.startsWith('etf')) { assetClass = 'etf'; liquidity = 'alta'; incomeGenerating = true; }
   else if (s.includes('pension')) { assetClass = 'plan_pensiones'; liquidity = 'iliquido'; name = `Plan de pensiones ${label.trim()}`; }
   else if (s.includes('crowdlending')) { assetClass = 'inversion_alternativa'; liquidity = 'media'; incomeGenerating = true; name += ' (crowdlending)'; }
