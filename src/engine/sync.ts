@@ -4,7 +4,7 @@ import type { Asset, Category, ImportBatch, Liability, Member, Settings, Transac
 import { CATEGORY_DEFS, getProfile, normLabel, setProfile } from './classify';
 import {
   assetFromKey, parseExpenses, parseWealth, rawToTransaction, rawToValuation, readWorkbook, detect, staleColumns,
-  type ParsedExpenses, type ParsedWealth,
+  type ParsedExpenses, type ParsedWealth, type RawTx,
 } from './importers';
 import { DEFAULT_THRESHOLDS } from './metrics';
 import { uid } from '../lib/id';
@@ -77,6 +77,11 @@ export async function importExpenses(p: ParsedExpenses, fileName: string): Promi
   await ensureBase();
   setProfile((await db.settings.get('settings'))?.classifierProfile);
   const rep: ImportReport = { file: fileName, type: 'gastos', created: 0, updated: 0, duplicates: 0, skipped: 0, warnings: [...p.warnings] };
+  const copied = await copiedMonths(p);
+  if (copied.size) {
+    for (const k of copied) rep.warnings.push(`Mes ${k.replace('|', ' · ')} omitido: es copia del mismo mes del año anterior (sin actualizar).`);
+    p = { ...p, rows: p.rows.filter((r) => !copied.has(`${r.scope}|${r.month}`)) };
+  }
   const liabCache = new Map<string, string>();
   const assetCache = new Map<string, string | undefined>();
   for (const k of ['hipoteca', 'prestamo_familiar']) liabCache.set(k, await resolveLiability(k));
@@ -178,6 +183,40 @@ export async function importWealth(parsed: ParsedWealth[], fileName: string): Pr
   return rep;
 }
 
+/**
+ * Un Excel nuevo suele ser copia del año anterior con las fechas cambiadas mes a mes.
+ * Solo se leen los meses del año más reciente que aparece en el libro; si el nombre del
+ * fichero indica un año posterior a todas sus fechas, no se importa nada.
+ */
+export function keepLatestYear<T extends ParsedExpenses | ParsedWealth>(p: T, fileName: string): T {
+  if (!p.rows.length) return p;
+  const yearOf = (r: { month: string }) => Number(r.month.slice(0, 4));
+  const last = Math.max(...p.rows.map(yearOf));
+  const named = Math.max(0, ...[...fileName.matchAll(/(?<!\d)20\d{2}(?!\d)/g)].map((m) => Number(m[0])));
+  if (named > last) return { ...p, rows: [], warnings: [`El fichero se llama ${named}, pero todas sus fechas son de ${last} o anteriores: no se ha importado nada. Cambia el año dentro del Excel.`] };
+  const old = [...new Set(p.rows.filter((r) => yearOf(r) < last).map((r) => r.month))].sort();
+  if (!old.length) return p;
+  return {
+    ...p, year: last, rows: p.rows.filter((r) => yearOf(r) === last),
+    warnings: [...p.warnings.filter((w) => !old.some((m) => w.includes(m))), `Meses ignorados por no ser de ${last}: ${old.join(', ')}.`],
+  } as T;
+}
+
+/** Meses de gastos que siguen siendo copia del mismo mes del año anterior (fecha cambiada, importes sin actualizar). */
+async function copiedMonths(p: ParsedExpenses): Promise<Set<string>> {
+  const out = new Set<string>();
+  const groups = new Map<string, RawTx[]>();
+  for (const r of p.rows) { const k = `${r.scope}|${r.month}`; groups.set(k, [...(groups.get(k) ?? []), r]); }
+  for (const [k, rows] of groups) {
+    const [scope, month] = k.split('|');
+    const prefix = `${scope}|${Number(month.slice(0, 4)) - 1}${month.slice(4)}|`;
+    const prev = new Map((await db.transactions.where('fingerprint').startsWith(prefix).toArray()).map((t) => [t.fingerprint!, t.amount]));
+    const same = rows.filter((r) => { const v = prev.get(prefix + r.originKey.slice(k.length + 1)); return v != null && Math.abs(v - r.amount) < 0.005; }).length;
+    if (rows.length >= 5 && same >= 0.9 * Math.max(rows.length, prev.size)) out.add(k);
+  }
+  return out;
+}
+
 /** Importa uno o varios ficheros detectando su tipo. */
 export async function importFiles(files: { name: string; data: ArrayBuffer }[]): Promise<ImportReport[]> {
   const reports: ImportReport[] = [];
@@ -186,8 +225,8 @@ export async function importFiles(files: { name: string; data: ArrayBuffer }[]):
   for (const f of files) {
     const wb = readWorkbook(f.data);
     const t = detect(wb);
-    if (t === 'gastos') expenses.push({ name: f.name, p: parseExpenses(wb) });
-    else if (t === 'patrimonio') wealth.push({ name: f.name, p: parseWealth(wb) });
+    if (t === 'gastos') expenses.push({ name: f.name, p: keepLatestYear(parseExpenses(wb), f.name) });
+    else if (t === 'patrimonio') wealth.push({ name: f.name, p: keepLatestYear(parseWealth(wb), f.name) });
     else reports.push({ file: f.name, type: 'generico', created: 0, updated: 0, duplicates: 0, skipped: 0, warnings: ['Formato no reconocido: usa la importación genérica de movimientos.'] });
   }
   wealth.sort((a, b) => (a.p.year ?? 0) - (b.p.year ?? 0));
