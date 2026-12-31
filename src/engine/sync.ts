@@ -69,6 +69,10 @@ async function resolveAssetHint(hint: string): Promise<string | undefined> {
   return undefined;
 }
 
+/** Clave de respaldo: celda + ámbito + mes + inicio del concepto (antes del primer paréntesis o cifra). */
+const cellKey = (origin: string, scope: string, month: string, label: string) =>
+  `${origin}|${scope}|${month}|${normLabel(label.split(/[(\d]/)[0]).replace(/[^a-z ]/g, '').trim()}`;
+
 export async function importExpenses(p: ParsedExpenses, fileName: string): Promise<ImportReport> {
   await ensureBase();
   setProfile((await db.settings.get('settings'))?.classifierProfile);
@@ -82,6 +86,12 @@ export async function importExpenses(p: ParsedExpenses, fileName: string): Promi
   const batch: ImportBatch = { id: uid(), ts: new Date().toISOString(), fileName, rows: p.rows.length, imported: 0, duplicates: 0 };
   const existing = new Map<string, Transaction>();
   for (const t of await db.transactions.where('fingerprint').anyOf(p.rows.map((r) => r.originKey)).toArray()) existing.set(t.fingerprint!, t);
+  // Respaldo: si el texto del concepto cambió entre importaciones (p. ej. se añadió detalle entre paréntesis),
+  // la huella cambia. Se reconoce el mismo movimiento por celda de origen + mes + ámbito + inicio del concepto.
+  const origins = new Set(p.rows.map((r) => `${r.sheet} ${r.cell}`));
+  const byCell = new Map<string, Transaction>();
+  for (const t of await db.transactions.filter((t) => !!t.origin && origins.has(t.origin) && !!t.fingerprint).toArray()) byCell.set(cellKey(t.origin!, t.scope, t.date.slice(0, 7), t.originalLabel ?? t.concept), t);
+  const used = new Set<string>();
   const puts: Transaction[] = [];
   for (const r of p.rows) {
     const rec = rawToTransaction(r, {
@@ -91,11 +101,18 @@ export async function importExpenses(p: ParsedExpenses, fileName: string): Promi
       member: (k) => (k === 'jc' ? 'm_jc' : 'm_pareja'),
     });
     if (rec.kind === 'inversion' && !rec.assetId) rep.warnings.push(`${r.sheet} ${r.cell}: aportación «${r.label}» sin activo asociado.`);
-    const ex = existing.get(r.originKey);
+    let ex = existing.get(r.originKey);
+    if (!ex) {
+      const alt = byCell.get(cellKey(`${r.sheet} ${r.cell}`, r.scope, r.month, r.label));
+      // Solo si ese movimiento no corresponde ya a otra fila de esta misma importación
+      if (alt && !used.has(alt.id) && !p.rows.some((x) => x.originKey === alt.fingerprint)) ex = alt;
+    }
     if (ex) {
+      used.add(ex.id);
       if (ex.source === 'manual' || ex.edited) { rep.skipped++; continue; }
-      if (Math.abs(ex.amount - rec.amount) < 0.005) { rep.duplicates++; continue; }
-      puts.push({ ...ex, amount: rec.amount, concept: rec.concept, importBatchId: batch.id });
+      const same = Math.abs(ex.amount - rec.amount) < 0.005 && ex.fingerprint === r.originKey;
+      if (same) { rep.duplicates++; continue; }
+      puts.push({ ...ex, amount: rec.amount, concept: rec.concept, originalLabel: rec.originalLabel, fingerprint: r.originKey, importBatchId: batch.id });
       rep.updated++;
       continue;
     }
